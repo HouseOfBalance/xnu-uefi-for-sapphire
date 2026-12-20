@@ -8,8 +8,9 @@ any boot image, and from there it can start the Sapphire port of [HackiOS-XNU](h
 This repository is a source port for Sapphire. The validated workflow uses a saved DTB and portable QEMU. The
 generated image is RAM-only, with UFS and unrestricted storage operations disabled.
 
-The loader passes the FocalTech SE2 pin and clock settings, both Adreno 610v2 power domains and the
-twelve KGSL clock votes to XNU. These describe the board and do not switch on the physical controllers.
+The loader passes the FocalTech SE2 pin and clock settings, TLMM and GCC register ranges, the parent
+interrupt, both Adreno 610v2 power domains and the twelve KGSL clock votes to XNU. The bootloader
+leaves the touch controller and GPU alone.
 
 ## Download
 
