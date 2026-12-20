@@ -8,6 +8,9 @@ any boot image, and from there it can start the Sapphire port of [HackiOS-XNU](h
 This repository is a source port for Sapphire. The validated workflow uses a saved DTB and portable QEMU. The
 generated image is RAM-only, with UFS and unrestricted storage operations disabled.
 
+The loader passes the FocalTech SE2 pin and clock settings, both Adreno 610v2 power domains and the
+twelve KGSL clock votes to XNU. These describe the board and do not switch on the physical controllers.
+
 ## Download
 
 Releases are not published yet. Build the source locally and inspect the generated image before using it.
@@ -51,6 +54,10 @@ device dump because it can contain serial numbers and other private data.
 ## Build it
 
 You need Python 3.12 and LLVM (`clang`, `lld`).
+
+The [Sapphire workflow](.github/workflows/sapphire.yml) builds the RAM loader with a placeholder identity,
+checks its resource tables and ARMv8.0 instructions, and starts seven cores with a standalone QEMU PSCI
+probe. The full XNU boot runs locally with the kernel checkout.
 
 ```sh
 arch/arm64/boot/build.sh                # the loader

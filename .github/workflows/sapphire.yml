@@ -1,0 +1,30 @@
+name: Sapphire ARMv8
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install LLVM and QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends clang lld llvm qemu-system-arm file
+      - name: Validate the public source tree
+        run: |
+          python3 tools/boards.py doctor sapphire
+          bash tools/check-publishable.sh
+      - name: Build the split-cluster RAM loader
+        env:
+          LOADER_BUILD_CONFIG: build.config.sapphire
+          LOADER_CFLAGS: -DSAPPHIRE_XNU -DSAPPHIRE_VM -DSAPPHIRE_RAMDISK -DSAPPHIRE_VM_SPLIT
+          LOADER_OUT: build/sapphire-ci
+        run: |
+          mkdir -p "$LOADER_OUT"
+          bash arch/arm64/boot/build.sh
+      - name: Verify loader ISA, resources and seven PSCI starts on Cortex-A53
+        run: python3 -B tools/sapphire_ci.py
