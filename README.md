@@ -1,36 +1,33 @@
 <p align="center"><img src="boot/opencore/Docs/Images/banner.png" alt="HackiOS OpenCore" width="100%"></p>
 
-# HackiOS UEFI
+# HackiOS UEFI for Sapphire
 
-A UEFI for Android phones. The phone's own bootloader starts it like any boot image, and from there it starts
-[HackiOS](https://github.com/oosexgang/hackios-xnu-kernel), Apple's open XNU kernel on phones that Apple never made.
+A UEFI for the Xiaomi Redmi Note 13 4G (Sapphire, SM6225-AD / Khaje). The phone's own bootloader starts it like
+any boot image, and from there it can start the Sapphire port of [HackiOS-XNU](https://github.com/HouseOfBalance/hakios-xnu-kernel-for-sapphire).
 
-You do not port it to a phone. Flash one ZIP in TWRP and it looks at the phone it is on: the screen, the memory, the USB
-controller, how the boot image is put together. From that it builds the UEFI right there, with no computer.
+This repository is a source port for Sapphire. The validated workflow uses a saved DTB and portable QEMU. The
+generated image is RAM-only, with UFS and unrestricted storage operations disabled.
 
 ## Download
 
-Take it from [Releases](https://github.com/oosexgang/xnu-uefi/releases).
+Releases are not published yet. Build the source locally and inspect the generated image before using it.
 
 | File | What it does |
 | --- | --- |
-| `Darwin-OpenCore-TWRP.zip` | Makes the UEFI and leaves it on the phone's storage as `UEFI-NAME.img`. **Writes no partition.** Start here. |
-| `Darwin-OpenCore-TWRP-install.zip` | Does the same, then puts the UEFI in the recovery's place. A copy of the partition is made first. |
+| `UEFI-sapphire.img` | RAM-only Sapphire image for inspection and portable QEMU. It does not contain a recovery installer. |
+| `OpenDuet` and loader outputs | Source-built boot components used by the Sapphire QEMU checks. Keep these outputs local. |
 
 ## Try it
 
-1. Unlock the bootloader and have a custom recovery (TWRP, OrangeFox).
-2. Flash `Darwin-OpenCore-TWRP.zip`. The result is beside the ZIP, in `Darwin-OpenCore/NAME/`.
-3. Copy `UEFI-NAME.img` to a computer, restart the phone into fastboot, and:
+1. Build the Sapphire image from a saved DTB.
+2. Test the loader and kernel in portable QEMU.
+3. If you later test on compatible hardware, use RAM-only boot:
 
 ```sh
-fastboot boot UEFI-NAME.img
+fastboot boot UEFI-sapphire.img
 ```
 
-It runs from memory. Hold the power key for about 15 seconds and Android is back, as if nothing happened.
-
-Only when that works, think about the `-install` ZIP, and read [what it writes and how to undo it](boot/opencore/Docs/TWRP.md#in-the-recoverys-place)
-before you flash it.
+It must run from memory. This repository does not provide a flashing workflow for Sapphire.
 
 ## adb, with no Android
 
@@ -38,17 +35,18 @@ Plug the cable in while the UEFI is on the screen:
 
 ```sh
 adb shell info                          # the processor and the screen
-adb shell log                           # what was said since the start: send this when something breaks
-adb shell partitions
-adb exec-out read boot_a > boot_a.img   # a partition, read only
+adb shell log                           # what was said since the start
+adb shell frame                          # a read-only framebuffer sample
+adb shell reboot                         # leave the RAM-only run
 ```
 
-It can also take a system into memory and start it from there. The whole list is in [TWRP.md](boot/opencore/Docs/TWRP.md#the-uefi-over-adb).
+Storage, partition reads, firmware writes and unrestricted shell commands are not part of this Sapphire port.
+The remaining diagnostic commands are documented in [TWRP.md](boot/opencore/Docs/TWRP.md#the-uefi-over-adb).
 
 ## It did not start?
 
-Open an issue with the phone's model and the `REPORT.md` the ZIP left beside the image. A photo of the screen helps. Do
-not attach the `dump/` folder: your phone's serial numbers are in it.
+Open an issue with the QEMU log, the build configuration and the exact Sapphire milestone. Do not publish a raw
+device dump because it can contain serial numbers and other private data.
 
 ## Build it
 
@@ -56,8 +54,8 @@ You need Python 3.12 and LLVM (`clang`, `lld`).
 
 ```sh
 arch/arm64/boot/build.sh                # the loader
-cd boot/opencore && ./opencore          # asks for a phone and goes step by step
-python3 tools/opencore-kit.py --help    # the ZIPs
+python3 tools/test_sapphire.py          # offline board checks
+python3 tools/opencore-kit.py --help    # image packaging options
 ```
 
 | Path | What |
@@ -67,7 +65,8 @@ python3 tools/opencore-kit.py --help    # the ZIPs
 | `boot/opencore/` | `./opencore`, the tool that makes both for a phone, and its [documentation](boot/opencore/Docs/Configuration.md) |
 | `tools/ios/` | iOS from your own IPSW, sent to the phone's memory |
 
-The kernel, the drivers and the GPU engine are in [hackios-xnu-kernel](https://github.com/oosexgang/hackios-xnu-kernel).
+The kernel, the drivers and the GPU engine are in
+[hakios-xnu-kernel-for-sapphire](https://github.com/HouseOfBalance/hakios-xnu-kernel-for-sapphire).
 
 Want to add a phone? [AddingYourPhone.md](boot/opencore/Docs/AddingYourPhone.md), then [CONTRIBUTING.md](CONTRIBUTING.md).
 Want to talk? https://t.me/+IyKi1Hx3vdRlMTRi
