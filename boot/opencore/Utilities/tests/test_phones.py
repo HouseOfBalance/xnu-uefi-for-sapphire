@@ -123,6 +123,22 @@ class Phones(unittest.TestCase):
             self.assertEqual(free[:1], [phone.payload])
         self.each(check)
 
+    def test_the_screens_size_from_the_panel(self):
+        """A recovery that does not say the size: the panel the bootloader named, or the only size there is; no guess."""
+        phone = next(p for p in PHONES if p.name == 'fuxi')
+        root = tree(phone)
+        mdss = root.child('soc', create=True).child('qcom,mdss_mdp@ae00000', create=True)
+        for name, height in (('qcom,mdss_dsi_one', 2400), ('qcom,mdss_dsi_two', 2392)):
+            timings = mdss.child(name, create=True).child('qcom,mdss-dsi-display-timings', create=True)
+            for rate in range(2):
+                timings.child(f'timing@{rate}', create=True).props = {'qcom,mdss-dsi-panel-width': cells(1080),
+                                                                      'qcom,mdss-dsi-panel-height': cells(height)}
+        self.assertEqual(OcProfileLib.panel_size(root, 'qcom,mdss_dsi_two'), (1080, 2392))
+        self.assertIsNone(OcProfileLib.panel_size(root, 'qcom,mdss_dsi_three'))
+        mdss.children.pop()
+        self.assertEqual(OcProfileLib.panel_size(root), (1080, 2400))
+        self.assertIsNone(OcProfileLib.panel_size(tree(phone)))
+
     def test_the_image(self):
         """Made as for the phone, then taken apart: the screen in OpenDuet's config, and the payload where it looks."""
         head = bytearray(0x1000)

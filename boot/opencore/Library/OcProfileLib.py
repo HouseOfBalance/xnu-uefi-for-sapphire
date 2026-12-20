@@ -76,6 +76,20 @@ def splash(root: fdt.Node, regs) -> tuple[int, int] | None:
     return None
 
 
+def panel_size(root: fdt.Node, named: str = '') -> tuple[int, int] | None:
+    """(width, height) by the tree, where the running system did not say: of the panel the bootloader NAMED for Android, or
+    of the only one there is. None where it stays a guess."""
+    sizes = {}
+    for path, node in root.walk():
+        panel = path.split('/qcom,mdss-dsi-display-timings', 1)[0].rpartition('/')[2]
+        width, height = node.cell('qcom,mdss-dsi-panel-width'), node.cell('qcom,mdss-dsi-panel-height')
+        if width and height:
+            sizes.setdefault(panel, (width, height))
+    if named in sizes:
+        return sizes[named]
+    return next(iter(sizes.values())) if len(set(sizes.values())) == 1 else None
+
+
 def mediatek_screen(root: fdt.Node) -> tuple[int, int] | None:
     """(address, bytes kept) of the screen MediaTek's LK lit, from what it tells its kernel in /chosen: one record as it lay
     in its memory, or, in newer ones, a property each. OpenDuet reads the same on the phone (Swift/Board.swift)."""
@@ -304,6 +318,10 @@ def profile(dump: Path) -> dict:
     match = re.search(r'msm_drm\.dsi_display0=([^\s:]+)', cmdline)
     if match:
         p['display']['panel'] = match.group(1)
+    if root and not (p['display'].get('width') and p['display'].get('height')):
+        size = panel_size(root, p['display'].get('panel', ''))
+        if size:
+            p['display'].update(width=size[0], height=size[1], size_from='the panel in the device tree')
     meminfo = (dump / 'proc/meminfo').read_text() if (dump / 'proc/meminfo').is_file() else ''
     match = re.search(r'MemTotal:\s+(\d+) kB', meminfo)
     if match:
