@@ -373,6 +373,11 @@ adb_open(uint32_t theirs, const uint8_t *data, uint32_t length)
 			}
 		}
 	}
+#if defined(SAPPHIRE_PROBE)
+	if (sync || (command && *command == 0)) {
+		command = NULL;
+	}
+#endif
 	if (command == NULL || theirs == 0 || s == adb_streams + ADB_STREAMS) {
 		adb_send(ADB_CLSE, 0, theirs, NULL, 0);         /* (forward, root, install: not here) */
 		return;
@@ -484,7 +489,7 @@ adb_gave_up(void)
 	if (usb_connected && running_live == NULL) {
 		return 0;
 	}
-	if (usb_connected) {
+	if (usb_connected && USB != NULL) {
 		USB->abort_xfer(USB_EP_IN);
 		USB->abort_xfer(USB_EP_OUT);
 	}
@@ -700,7 +705,11 @@ adb_info(void)
 {
 	struct duet_table *duet = duet_table();
 
+#ifdef SAPPHIRE_XNU
+	adb_print("OpenDuet sapphire, embedded XNU, 45s reset\n");
+#else
 	adb_print("OpenDuet (Darwin OpenCore), a UEFI with no kernel in its image\n");
+#endif
 	adb_print("processor  MIDR %x, EL%d\n", READ_SYSREG(MIDR_EL1), READ_SYSREG(CurrentEL) >> 2);
 	if (GOP != NULL) {
 		adb_print("screen     %d x %d at %x, %d bytes a line\n", (uint64_t)SCREEN.width, (uint64_t)SCREEN.height,
@@ -708,7 +717,7 @@ adb_info(void)
 	} else {
 		adb_print("screen     none: its address is not known\n");
 	}
-	adb_print("log        %d bytes of OpenDuet's, %d of the loader's\n", (uint64_t)duet->length, (uint64_t)log_len);
+	adb_print("log        %d bytes of OpenDuet's, %d of the loader's\n", (uint64_t)(duet ? duet->length : 0), (uint64_t)log_len);
 }
 
 /* what "adb push" has brought, and what there is room for */
@@ -805,7 +814,7 @@ adb_log(void)
 {
 	struct duet_table *duet = duet_table();
 
-	adb_text(duet->text, duet->length);
+	if (duet) adb_text(duet->text, duet->length);
 	if (running_live != NULL) {
 		compose_live_log(running_live, running_slide);
 		adb_text(staged_data, (uint32_t)staged_len);
@@ -831,9 +840,22 @@ adb_reset(const char *to)
 	ST->rt->reset_system(str_eq(to, "off") ? 2 : 0, 0, sizeof(now_please), (void *)now_please);
 }
 
+
 static void
 adb_command(const char *given)
 {
+#ifdef SAPPHIRE_PROBE
+	if (str_eq(given, "info")) {
+		adb_print("sapphire UEFI probe (no storage)\n");
+		adb_info();
+	} else if (str_eq(given, "log")) {
+		adb_log();
+	} else if (str_eq(given, "reboot") || str_eq(given, "reboot ")) {
+		adb_reset("");
+	} else {
+		adb_print("sapphire: info, log, reboot only\n");
+	}
+#else
 	/*
 	 * (adb exec-out quotes each word of a command of several, 'read' 'boot_a' '0' '1000', as a shell would take them:
 	 * the quotes are taken off here, and a quote quoted, '\'', kept. None of these commands has a quote of its own)
@@ -955,6 +977,7 @@ adb_command(const char *given)
 	} else {
 		adb_print("%s: there is no such command here (this is the UEFI, not Android). help says which there are\n", line);
 	}
+#endif
 }
 
 /* --- "adb shell": a line typed, shown as it is typed -------------------------------------------------------------------------- */
@@ -1093,7 +1116,9 @@ adb_run_system(void)
 		set_result("not-started", 0, 0);
 		print("NOT STARTED\n");
 	}
+#ifndef SAPPHIRE_PROBE
 	storage_left_alone = 0;
+#endif
 	screen_quiet = 1;
 	adb_shown = -1;
 	adb_status(usb_connected ? ADB_HERE : ADB_WAITING);
@@ -1107,9 +1132,18 @@ adb_loop(void)
 	adb_to_fastboot = 0;
 	usb_is_adb = 1;
 	while (!adb_to_fastboot) {
+#ifdef SAPPHIRE_PROBE
+		probe_timeout();
+#ifdef SAPPHIRE_XNU
+		if (adb_online && adb_to_start) {
+			adb_run_system();
+		}
+#endif
+#else
 		if (adb_to_start) {
 			adb_run_system();
 		}
+#endif
 		if (!usb_connected) {
 			adb_offline();
 			adb_status(ADB_WAITING);

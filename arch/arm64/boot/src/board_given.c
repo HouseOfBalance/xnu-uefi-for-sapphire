@@ -136,6 +136,21 @@ board_given(const char *text, uint32_t size)
 		print("board data: no cores, or an empty window of peripherals: left alone\n");
 		return 0;
 	}
+	/* A split cluster needs the complete table. Never infer missing affinities. */
+	p.explicit_ids = board_line(text, size, "mpidr0", &length) != NULL;
+	for (int i = 0; i < 8; ++i) {
+		char key[] = "mpidr0";
+		uint64_t affinity;
+		key[5] += i;
+		if (!p.explicit_ids || i >= p.cores) {
+			if (board_line(text, size, key, &length)) return 0;
+			continue;
+		}
+		if (!board_number(text, size, key, 1, 0xffffff, &affinity)) return 0;
+		for (int j = 0; j < i; ++j)
+			if (p.mpidrs[j] == affinity) return 0;
+		p.mpidrs[i] = (uint32_t)affinity;
+	}
 	/* the one partition a write may reach (platform.h): all five lines of it, or nothing is ever written */
 	if (board_line(text, size, "own.type", &length) != NULL) {
 		if (!board_guid(text, size, "own.type", &p.own.type) || !board_guid(text, size, "own.unique", &p.own.unique) ||

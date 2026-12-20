@@ -1,0 +1,6 @@
+# shellcheck shell=bash
+. "$DARWIN/build.config.loader"
+export KCONFIG_FRAGMENTS=sapphire
+export LOADER_CFLAGS="$LOADER_CFLAGS --no-default-config -march=armv8-a -mno-outline-atomics -DSAPPHIRE_PROBE -Wno-unused-function"
+# Always generate a clean placeholder independent of neighbouring IPSW files.
+export IDENTITY=/dev/null

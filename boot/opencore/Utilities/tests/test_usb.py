@@ -210,6 +210,15 @@ class Usb(unittest.TestCase):
         self.assertIn('change 0x88e3050 0x2 0x0', usb['steps'])
         self.assertFalse([s for s in usb['steps'] if ' 0x1fd' in s or ' 0x112' in s])
 
+    def test_sapphire_high_speed_usb(self):
+        root = snapdragon('khaje', port=0x4e00000, gcc=0x1400000, gdsc=0x1a004, stream=0x120)
+        usb = self.profile(root, '')['usb']
+        self.assertTrue(usb['clocks'])
+        self.assertIn('change 0x141a020 0x10371f 0x208', usb['steps'])
+        self.assertIn('until 0x141a010 0x80000000 0x0', usb['steps'])
+        self.assertIn('change 0x141c000 0x1 0x0', usb['steps'])
+        self.assertFalse(self.profile(snapdragon('khaje', gdsc=0x10004), '')['usb']['clocks'])
+
     def test_clocks_only_where_they_are_known(self):
         # a chip not in the table, and the second port of one that is: the power by the tree, no clock guessed
         for root in (snapdragon('shima'), snapdragon('kona', port=0xA800000, gdsc=0x10004)):

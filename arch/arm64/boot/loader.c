@@ -56,6 +56,12 @@
 #include "src/fwread.c"           /* the phone's own firmware, read from its partitions for the kernel's drivers */
 #include "src/ufs_service.c"      /* ufs=2, the service itself: the storage's units and partitions listed, the kernel's requests answered */
 #include "src/charger_start.c"    /* the firmware's charger protocols found, the first reading (charger.c reads) */
+#ifdef SAPPHIRE_XNU
+#ifndef SAPPHIRE_PROBE
+#error SAPPHIRE_XNU requires the storage-free probe
+#endif
+static void probe_timeout(void);
+#endif
 #include "src/othercore_start.c"  /* the kernel on another core: started through the firmware's power interface, watched */
 #include "src/watchdog.c"         /* the hypervisor's watchdog */
 #include "src/exception.c"        /* a fault of the loader into the log instead of onto the screen */
@@ -92,7 +98,17 @@ efi_main(efi_handle image, efi_system_table *st)
 	note("CurrentEL=%x MIDR=%x MMFR0=%x CNTFRQ=%d image=%x\n", READ_SYSREG(CurrentEL) >> 2, READ_SYSREG(MIDR_EL1),
 	    READ_SYSREG(ID_AA64MMFR0_EL1), READ_SYSREG(CNTFRQ_EL0), (uint64_t)(uintptr_t)&__ImageBase);
 	/* first of all: whatever goes wrong below, the next restart finds the boot partition as it was */
+#ifdef SAPPHIRE_PROBE
+	storage_left_alone = 1;
+	print("SAPPHIRE RAM only, storage disabled\n");
+	for (int i = 0; i < platform_sapphire.cores; ++i) {
+		uint64_t id = core_affinity(&platform_sapphire, i);
+		if (core_index(&platform_sapphire, id) != i) probe_reset();
+		print("SAPPHIRE core %d affinity %x\n", (uint64_t)i, id);
+	}
+#else
 	boot_once_restore();
+#endif
 
 	if (EFI_ERROR(BS->locate_protocol(&gop_guid, NULL, (void **)&GOP)) || GOP->mode == NULL ||
 	    GOP->mode->info == NULL || GOP->mode->fb_base == 0) {
@@ -107,6 +123,53 @@ efi_main(efi_handle image, efi_system_table *st)
 
 	/* The payload first: it may say which phone this is (board_given.c). */
 	int have_payload = parse_payload(&pi, 0);
+#ifdef SAPPHIRE_PROBE
+#ifdef SAPPHIRE_XNU
+	probe_started = READ_SYSREG(CNTVCT_EL0);
+#ifdef SAPPHIRE_VM
+#ifdef SAPPHIRE_VM_SPLIT
+	/* virt GICv3 places vCPU 16 at affinity 0x100. Leave vCPUs 4..15 off.
+	 * Use QEMU's HVC, timer and MMIO map with the board's logical core order.
+	 * Frame 19 must be reachable, even though XNU sees only seven cores. */
+	static struct platform split;
+	split = platform_qemu_virt;
+	split.explicit_ids = 1;
+	split.cores = platform_sapphire.cores;
+	split.small_cores = platform_sapphire.small_cores;
+	for (int i = 0; i < split.cores; ++i) split.mpidrs[i] = platform_sapphire.mpidrs[i];
+	split.gic_redist_size = 20 * 0x20000;
+	PLAT = &split;
+#else
+	PLAT = &platform_qemu_virt;
+#endif
+	if (have_payload && pi.kernel != NULL) {
+		ramfb_phone_screen();
+		run_kernel(1, 0);
+		for (;;) {
+			probe_timeout();
+		}
+	}
+#else
+	PLAT = &platform_sapphire;
+	if (have_payload && pi.kernel && duet_table() && firmware_fb_base == PLAT->fb_base &&
+	    READ_SYSREG(CNTFRQ_EL0) == 19200000 && usb_start(1)) {
+		adb_to_start = 1;
+		adb_loop();
+	}
+#endif
+#else
+	PLAT = &platform_sapphire;
+	if (have_payload && pi.kernel == NULL && duet_table() && firmware_fb_base == PLAT->fb_base) {
+		print("sapphire UEFI probe: USB diagnostics only, no storage, 90s timeout\n");
+		probe_started = READ_SYSREG(CNTVCT_EL0);
+		if (usb_start(1)) {
+			adb_loop();
+		}
+	}
+#endif
+	probe_reset();
+	return 0;
+#else
 	if (have_payload && boot_args_have(pi.cmdline, "dualboot=1")) {
 		recovery_note_clear();
 	}
@@ -181,4 +244,5 @@ efi_main(efi_handle image, efi_system_table *st)
 	}
 	reboot();
 	return 0;
+#endif
 }

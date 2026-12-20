@@ -325,7 +325,7 @@ def offer_board(efi: Path, a, name: str, ask, asked: bool = False) -> bool:
     return teach_darwin(efi, darwin, say)
 
 
-COMMANDS = ('all', 'auto', 'doctor', 'devices', 'dump', 'info', 'build', 'configure', 'setup', 'init-device',
+COMMANDS = ('sapphire-ram', 'all', 'auto', 'doctor', 'devices', 'dump', 'info', 'build', 'configure', 'setup', 'init-device',
             'validate', 'pack', 'boot', 'run', 'log', 'root', 'shell', 'exec', 'qemu', 'here', 'space',
             'settings', 'replace', 'apple', 'install', 'backup', 'restore', 'once', 'dual', 'darwin', 'smbios', 'parts', 'state',
             'recovery', 'uefi', 'firmware')
@@ -815,6 +815,11 @@ def need(path: Path | None, what: str) -> Path:
 
 def main(argv=None, device: Device | None = None, ask=input) -> int:
     a = parser().parse_args(argv)
+    if a.command == 'sapphire-ram':
+        from . import Sapphire
+        if not a.path or not a.out or a.commands or a.boot or a.loader:
+            raise SystemExit('sapphire-ram DUMP -o FILE (offline only)')
+        return Sapphire.pack(a.path.resolve(), a.out.resolve())
     a.path = located(a.path)
     if a.path and a.path.is_file() and a.path.name == 'config.plist' and a.path.parent.name == 'OC':
         a.path = a.path.parents[1]                  # (EFI/OC/config.plist given: its EFI folder)

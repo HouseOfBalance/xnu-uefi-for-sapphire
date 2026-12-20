@@ -221,7 +221,28 @@ def main(argv=None) -> int:
     parser.add_argument('--twrp', action='store_true', help='the ZIP a custom recovery flashes')
     parser.add_argument('--install', action='store_true', help='--twrp: the ZIP puts the UEFI in the recovery\'s place')
     parser.add_argument('--python', type=Path, help=f'--twrp: the phone\'s Python: {PYTHON_URL.replace("%", "%%")}')
+    parser.add_argument('--sapphire-ram', type=Path, metavar='IMAGE',
+                        help='--twrp: offline Sapphire inspection archive only. Never installs or boots.')
     options = parser.parse_args(argv)
+    if options.sapphire_ram:
+        if not options.twrp or options.install or options.python or options.kernel:
+            parser.error('Sapphire RAM inspection requires --twrp, without install, Python or kernel')
+        from Platform.OpenCore.Sapphire import inspect
+        image = options.sapphire_ram.read_bytes()
+        inspect(image)
+        out = options.out or ROOT / 'build/sapphire/TWRP-sapphire-check.zip'
+        where = 'META-INF/com/google/android/'
+        updater = (b'#!/sbin/sh\n'
+                   b'echo "ui_print Sapphire RAM archive verified at build time. Nothing installed." >&"$2"\n'
+                   b'exit 0\n')
+        with zipfile.ZipFile(out, 'w') as archive:
+            launcher(archive, where + 'update-binary', updater, True, '')
+            launcher(archive, where + 'updater-script', b'# Inspection only\n', False, '')
+            launcher(archive, 'UEFI-sapphire.img', image, False, '')
+            launcher(archive, 'SHA256SUMS', (hashlib.sha256(image).hexdigest() + '  UEFI-sapphire.img\n').encode(),
+                     False, '')
+        print(out.name, 'inspection only, no installer')
+        return 0
     if options.twrp and (options.python is None or not options.python.exists()):
         raise SystemExit(f'opencore-kit: --twrp needs --python FILE, the archive from {PYTHON_URL}')
     kernel = options.kernel or OcDarwinLib.built_kernel(ROOT)

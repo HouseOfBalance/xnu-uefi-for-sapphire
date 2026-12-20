@@ -59,7 +59,7 @@ QCOM_CLOCKS = {
     'sdmmagpie': QCOM_7150, 'sm7150': QCOM_7150, 'atoll': QCOM_7150, 'sm7125': QCOM_7150, 'sc7180': QCOM_7150,
     'lagoon': (0x1a004, (0x1101c, 0x3e010), 0x1a00c, 0x1a014, 0x1a018, 0x1d000, 0x1a034),
     'trinket': (0x1a004, (0x1a084, 0x1d008), 0x1a010, 0x1a014, 0x1a018, 0x1c000, 0x1a034),
-    'bengal': QCOM_6115, 'sm6115': QCOM_6115,
+    'bengal': QCOM_6115, 'sm6115': QCOM_6115, 'khaje': QCOM_6115,
     'blair': (0x1a004, (0x1a084, 0x1d008), 0x1a010, 0x1a014, 0x1a018, 0x1c000, 0x1a034),
     'sdm845': QCOM_845, 'sdm670': QCOM_845, 'sdm710': QCOM_845,
     'sdm660': (0xf004, (0x5018, 0xf03c, 0x6a004), 0xf008, 0xf00c, 0xf010, 0x12000, 0xf028),
@@ -102,12 +102,12 @@ def clock_steps(chip: str, units: dict[str, int]) -> list[str]:
     return out + ['wait 100'] if out else []
 
 
-def qcom_clock_steps(gcc: int, row: tuple, gdsc: int) -> list[str]:
+def qcom_clock_steps(gcc: int, row: tuple, gdsc: int, master_cfg: int = GPLL0_FIFTH) -> list[str]:
     """The controller's power, its reset, its clocks. The power and the two clocks its registers need are waited for: a
     register with none may never answer, and the UEFI would hang there."""
     _, bus, master, sleep, utmi, _, utmi_source = row
     out = power_steps(gdsc) + [f'change {gdsc - 4:#x} 0x1 0x1', 'wait 200', f'change {gdsc - 4:#x} 0x1 0x0', 'wait 200']
-    for source, setting in ((utmi + 4, GPLL0_FIFTH), (utmi_source, 1)):
+    for source, setting in ((utmi + 4, master_cfg), (utmi_source, 1)):
         at = gcc + source
         out += [f'change {at + 4:#x} 0x10371f {setting:#x}', f'change {at:#x} 0x1 0x1', f'until {at:#x} 0x1 0x0']
     out += [f'change {gcc + branch:#x} 0x1 0x1' for branch in (*bus, master, sleep, utmi)]
@@ -325,7 +325,9 @@ def dwc3(root: fdt.Node, regs, path: str) -> dict:
     row = QCOM_CLOCKS.get(chip)
     gdsc = regs[supply[0]][0][0] if supply else gcc + row[0] if gcc and row else 0
     known = bool(row and gcc and gdsc == gcc + row[0])          # (the phone's main port, not its second one)
-    steps = qcom_clock_steps(gcc, row, gdsc) if known else power_steps(gdsc) if gdsc else []
+    # Xiaomi gcc-khaje.c: USB2 HS uses GPLL0_OUT_EVEN / 4.5 (66.67 MHz on sapphire).
+    master_cfg = 0x208 if chip == 'khaje' else GPLL0_FIFTH
+    steps = qcom_clock_steps(gcc, row, gdsc, master_cfg) if known else power_steps(gdsc) if gdsc else []
     if phy_kind == EUSB2:
         steps += eusb2_reference(root, regs, chip, root.find(phy))
     if known:

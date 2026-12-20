@@ -105,7 +105,11 @@ def cpus(root: fdt.Node) -> dict:
     small = sum(1 << i for i, cap in enumerate(capacities) if cap and cap == lowest and cap != max(capacities))
     ids = [c.cells('reg')[-1] if c.cells('reg') else 0 for c in cores]
     shift = 8 if any(i & 0xff00 for i in ids) and not any(i & 0xff for i in ids) else 0
-    out = {'cores': len(cores), 'core_shift': shift}
+    out = {'cores': len(cores)}
+    if ids != [i << shift for i in range(len(cores))] and all(c.cells('reg') for c in cores):
+        out['mpidrs'] = ids
+    else:
+        out['core_shift'] = shift
     if small:
         out['small_cores'] = small
     # (the psci node is at the top in Linux's trees and under /soc or elsewhere in some vendors')
@@ -225,6 +229,8 @@ def profile(dump: Path) -> dict:
                  'dynamic_partitions': props.get('ro.boot.dynamic_partitions') == 'true'},
         'display': {}, 'memory': {}, 'cpus': cpus(root) if root else {}, 'blocks': {}, 'files': {},
     }
+    if name == 'sapphire' and soc == 'sm6225':
+        p['soc_name'] = 'Snapdragon 685 (SM6225-AD)'
     # What the bootloader itself told the kernel (/chosen/bootargs, set by ABL) outweighs Android's properties, which
     # ROMs and root modules rewrite to pass integrity checks: orange means unlocked, whatever getprop says.
     chosen = (root.child('chosen') or fdt.Node()).string('bootargs') if root else ''

@@ -72,11 +72,15 @@ def soc_minimal(p: dict) -> str:
     gic = p['blocks'].get('gic', [])
     if len(gic) >= 2:
         lines += [f'\t\tgic-dist = <0x{gic[0]:08X}>;', f'\t\tgic-redist = <0x{gic[1]:08X}>;']
-    if p['blocks'].get('ufs'):
+    if p['blocks'].get('ufs') and p.get('codename') != 'sapphire':
         lines.append(f'\t\tufs = <0x{p["blocks"]["ufs"][0]:08X}>;')
     c = p['cpus']
     if c.get('cores'):
-        lines += [f'\t\tcores = <{c["cores"]}>;', f'\t\tcore-shift = <{c.get("core_shift", 0)}>;']
+        lines.append(f'\t\tcores = <{c["cores"]}>;')
+        if 'mpidrs' in c:
+            lines.append('\t\tmpidrs = <' + ' '.join(map(str, c['mpidrs'])) + '>;')
+        else:
+            lines.append(f'\t\tcore-shift = <{c.get("core_shift", 0)}>;')
     if c.get('small_cores'):
         lines.append(f'\t\tsmall-cores = <{c["small_cores"]:#x}>;')
     if c.get('psci'):

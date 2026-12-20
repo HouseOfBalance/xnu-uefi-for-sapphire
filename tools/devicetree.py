@@ -706,7 +706,13 @@ def from_dts(text, panel=None):
         for number, capacity, _ in cpus:
             if capacities and capacity == min(capacities) and min(capacities) < max(capacities):
                 small |= 1 << (number >> shift)
-        platform.update(cores=len(cpus), core_shift=shift)
+        ids = sorted(number for number, _, _ in cpus)
+        if ids == [i << shift for i in range(len(ids))]:
+            platform.update(cores=len(ids), core_shift=shift)
+        else:
+            platform.update(cores=len(ids), mpidrs=ids)
+            small = sum(1 << i for i, (_, capacity, _) in enumerate(sorted(cpus))
+                        if capacity and min(capacities) == capacity < max(capacities))
         if small:
             platform['small_cores'] = small
     if platform:

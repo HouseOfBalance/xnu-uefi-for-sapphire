@@ -489,6 +489,9 @@ static void show_stopped(int fault)
 
 static void fail(const char *why, uint64_t value)
 {
+#ifdef SAPPHIRE_PROBE
+	duet_smc(0x84000009, 0, 0, 0);  /* sapphire PSCI SYSTEM_RESET, even before EFI is ready */
+#endif
 	say(why, value);
 	if (text_y == 0) {
 		show_stopped(0);
@@ -1846,10 +1849,12 @@ static void random_find(void)
 {
 	uint64_t r[4];
 
+#ifndef SAPPHIRE_PROBE
 	if (READ_SYSREG(ID_AA64ISAR0_EL1) >> 60) {
 		random_from = RANDOM_CPU;
 		return;
 	}
+#endif
 	/* (asked of a firmware that says it knows such calls, only) */
 	if (!psci_there) {
 		return;
@@ -1873,9 +1878,12 @@ static int random_64(uint64_t *value)
 	for (int tries = 0; tries < 100; tries++) {
 		uint64_t r[4], failed;
 
+#ifndef SAPPHIRE_PROBE
 		if (random_from == RANDOM_CPU) {
 			__asm__ volatile ("mrs %0, s3_3_c2_c4_0\n cset %1, eq" : "=r"(r[3]), "=r"(failed) : : "cc");
-		} else {
+		} else
+#endif
+		{
 			duet_call(TRNG_RND64, 64, 0, 0, r, psci_hvc);
 			failed = (int32_t)r[0] < 0;
 		}
@@ -2996,7 +3004,9 @@ void duet_main(const uint8_t *dtb, uint8_t *base)
 	random_find();
 	say("random numbers (0 none, 1 the processor's, 2 the firmware's)", random_from);
 	tables_build(dtb);
+#ifndef SAPPHIRE_PROBE
 	ufs_start();
+#endif
 	step();                                 /* 6: the UEFI's tables, the storage */
 	if (payload) {
 		uint32_t cmdline_size = 0;
@@ -3006,7 +3016,11 @@ void duet_main(const uint8_t *dtb, uint8_t *base)
 		}
 		uint32_t usb_size = 0;
 		const uint8_t *usb = payload_entry(payload, "usb-driver", &usb_size);
-		usb_find(usb, usb_size);
+#ifdef SAPPHIRE_PROBE
+		/* A virt FDT has no Khaje controller. Never probe its address there. */
+		if (usb_dwc3 == 0x04e00000)
+#endif
+			usb_find(usb, usb_size);
 	}
 
 	uint32_t loader_size = 0;
@@ -3036,8 +3050,12 @@ void duet_main(const uint8_t *dtb, uint8_t *base)
 	say("loader.efi at", (uint64_t)(uintptr_t)loaded_image.image_base);
 	/* (the loader runs on these; the kernel's atomic instructions are ARMv8.1's, and its interrupts a GICv3's) */
 	if (((READ_SYSREG(ID_AA64ISAR0_EL1) >> 20) & 15) == 0) {
+#ifdef SAPPHIRE_PROBE
+		say("ARMv8.0 without LSE, MIDR", READ_SYSREG(MIDR_EL1));
+#else
 		say("this processor has no atomic instructions (ARMv8.0): the kernel needs an ARMv8.2 one. MIDR",
 		    READ_SYSREG(MIDR_EL1));
+#endif
 	}
 	step();                                 /* 8: and started */
 	efi_status status = duet_call_image(&image_handle, &st, entry);

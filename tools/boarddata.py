@@ -201,7 +201,8 @@ PLATFORM_NEEDS = ('io_base', 'io_size', 'gic_dist', 'gic_redist', 'psci', 'cores
 
 def platform_missing(soc):
     """The keys of soc.dtsi's platform { } the loader cannot start a phone without that are not there."""
-    return [key for key in PLATFORM_NEEDS if key not in soc.get('platform', {})]
+    return [key for key in PLATFORM_NEEDS if key not in soc.get('platform', {})
+            and not (key == 'core_shift' and 'mpidrs' in soc.get('platform', {}))]
 
 
 def loader_lines(name, board, soc):
@@ -214,8 +215,10 @@ def loader_lines(name, board, soc):
             out[key] = hex(platform[key])
     out.update(psci_hvc=int(platform['psci'] == 'hvc'), log_other_cpu=int(loader.get('log_other_cpu', False)),
                uefi_charger=int(loader.get('uefi_charger', False)), cores=platform['cores'],
-               core_shift=platform['core_shift'], timeout_scale=platform.get('timeout_scale', 0),
+               core_shift=platform.get('core_shift', 0), timeout_scale=platform.get('timeout_scale', 0),
                small_cores=hex(platform.get('small_cores', 0)), fb_base=hex(loader.get('fb_base', 0)))
+    for i, affinity in enumerate(platform.get('mpidrs', [])):
+        out[f'mpidr{i}'] = affinity
     own = board.get('storage')
     if own:
         # (a GUID as the partition table has it: the first three parts little-endian)

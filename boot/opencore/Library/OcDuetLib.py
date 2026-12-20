@@ -12,6 +12,7 @@ loader looks for its payload) is written into the image's config block at 0x40 w
 from __future__ import annotations
 
 import gzip
+import os
 import struct
 import subprocess
 import tempfile
@@ -65,16 +66,21 @@ def stale(driver: Path) -> bool:
     return driver.stat().st_mtime < newest_source()
 
 
-def build(out: Path) -> Path:
+def build(out: Path, *, sapphire=False) -> Path:
     """Platform/OpenDuet into OUT: a flat arm64 image, its size a multiple of 4K (the payload goes right behind)."""
     clang, lld, objcopy = tools()
+    flags = FLAGS
+    if sapphire:
+        clang = first('clang-23', 'clang') or clang
+        flags = [*FLAGS, '--no-default-config', '-march=armv8-a', '-mno-outline-atomics',
+                 '-DSAPPHIRE_PROBE', '-Wno-unused-function']
     warnings.clear()
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
         objects = []
         for source in ('OpenDuet.S', 'OpenDuet.c', 'Board.S'):
             obj = work / (source + '.o')
-            done = subprocess.run([clang, *FLAGS, '-c', str(SOURCE / source), '-o', str(obj)], capture_output=True,
+            done = subprocess.run([clang, *flags, '-c', str(SOURCE / source), '-o', str(obj)], capture_output=True,
                                   text=True)
             if done.returncode:
                 raise DuetError(f'{source} did not compile:\n{done.stderr[-1500:]}')
@@ -86,6 +92,8 @@ def build(out: Path) -> Path:
         if done.returncode:
             raise DuetError(f'OpenDuet did not link:\n{done.stderr[-1500:]}')
         out.parent.mkdir(parents=True, exist_ok=True)
+        if sapphire:
+            out.with_suffix('.elf').write_bytes(elf.read_bytes())
         # (the bss as zeros in the file: the payload goes right behind the image, never under its bss)
         done = subprocess.run([objcopy, '--set-section-flags', '.bss=alloc,load,contents', '-O', 'binary', str(elf),
                                str(out)], capture_output=True, text=True)
@@ -109,6 +117,8 @@ def configure(image: bytes, fb: tuple[int, int, int, int] | None, payload_size: 
         raise DuetError('not an OpenDuet image')
     base, width, height, stride, *layers = fb or (0, 0, 0, 0)
     # (EPOCH: the time now, unless given; OpenDuet's GetTime counts on from it)
+    if epoch is None and 'SOURCE_DATE_EPOCH' in os.environ:
+        epoch = int(os.environ['SOURCE_DATE_EPOCH'])
     block = CONFIG.pack(b'ODCF', 1, len(image) if payload_size else 0, payload_base, payload_max, base, width, height,
                         stride, 32, uart, flags, int(time.time()) if epoch is None else epoch)
     out = bytearray(image)

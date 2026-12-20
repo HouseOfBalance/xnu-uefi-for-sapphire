@@ -25,6 +25,35 @@ static int usb_is_adb;              /* the port speaks adb, not fastboot (adb.c)
 static void adb_poll(int64_t n);
 static void adb_offline(void);
 
+#ifdef SAPPHIRE_PROBE
+static uint64_t probe_started;
+
+static void probe_reset(void)
+{
+	/* Serialise timer and protocol requests with baseline ARMv8 LL/SC. */
+	static unsigned resetting;
+	if (!__atomic_exchange_n(&resetting, 1, __ATOMIC_ACQ_REL))
+		ST->rt->reset_system(0, 0, 4, (void *)"now");
+	for (;;) __asm__ volatile("wfe");
+}
+
+static void probe_timeout(void)
+{
+#ifdef SAPPHIRE_XNU
+	/* IOFindBSDRoot times out at 60 s on DEVELOPMENT without a root image. */
+	const uint64_t seconds = 45;
+#else
+	const uint64_t seconds = 90;
+#endif
+	if (READ_SYSREG(CNTVCT_EL0) - probe_started >= seconds * READ_SYSREG(CNTFRQ_EL0)) {
+#ifdef SAPPHIRE_VM
+		print("SAPPHIRE timeout\n");
+#endif
+		probe_reset();
+	}
+}
+#endif
+
 static const uint8_t usb_dev_desc[18] = { 18, 1, 0x10, 0x02, 0, 0, 0, 64, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
 static const uint8_t usb_ss_dev_desc[18] = { 18, 1, 0x00, 0x03, 0, 0, 0, 9, 0xd1, 0x18, 0x0d, 0xd0, 0x00, 0x01, 1, 2, 3, 1 };
 static const uint8_t usb_cfg_desc[32] = {
@@ -137,6 +166,9 @@ usb_wait(uint8_t endpoint)
 	uint64_t freq = READ_SYSREG(CNTFRQ_EL0), began = READ_SYSREG(CNTVCT_EL0);
 
 	for (;;) {
+#ifdef SAPPHIRE_PROBE
+		probe_timeout();
+#endif
 		uint32_t msg = UsbDeviceEventNoEvent;
 		uint64_t size = 0;
 		usb_device_event_data data;

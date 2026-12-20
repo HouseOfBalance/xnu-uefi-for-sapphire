@@ -93,7 +93,7 @@ SOC_SCHEMA = {
     'platform': {'io_base': (U64, False), 'io_size': (U64, False), 'gic_dist': (U64, True), 'gic_redist': (U64, True),
                  'gic_redist_size': (U64, False), 'gic_redist_stride': (U64, False), 'uart': (U64, False),
                  'ufs': (U64, False),
-                 'cores': (int, True), 'core_shift': (int, True), 'small_cores': (int, False),
+                 'cores': (int, True), 'core_shift': (int, False), 'mpidrs': ([int], False), 'small_cores': (int, False),
                  'psci': (('smc', 'hvc'), True), 'timeout_scale': (int, False)},
     'clocks': {'gcc': (int, True), 'gcc_disp_ahb_cbcr': (int, False), 'dispcc': (int, False),
                'dispcc_mdss_gdscr': (int, False), 'dispcc_mdss_ahb_cbcr': (int, False),
@@ -593,6 +593,11 @@ def bluetooth_problems(where, bt, problems):
         problems.add(where, 'nvm and firmware go with rampatch: the configuration is sent after the patch')
 
 
+def valid_mpidrs(ids, cores):
+    return (isinstance(ids, list) and len(ids) == cores and 1 <= len(ids) <= 8
+            and all(type(n) is int and 0 <= n <= 0xffffff for n in ids) and len(set(ids)) == cores)
+
+
 def load_soc(path, problems):
     """A package's soc.dtsi, checked; None when it cannot be read."""
     if not path.exists():
@@ -882,7 +887,12 @@ def load(problems=None, files=None):
             elif soc['platform'].get('io_base') == 0:
                 problems.add(rel, 'soc.dtsi [platform]: io_base must not be 0 (XNU then takes the '
                                   'machine for one without a SoC)')
-        cores = soc.get('platform', {}).get('cores')
+        topology = soc.get('platform', {})
+        cores = topology.get('cores')
+        if cores and ('core_shift' in topology) == ('mpidrs' in topology):
+            problems.add(rel, 'platform needs exactly one of core-shift or mpidrs')
+        if 'mpidrs' in topology and not valid_mpidrs(topology['mpidrs'], cores):
+            problems.add(rel, 'mpidrs must give a unique 24-bit affinity for each core')
         if isinstance(cores, int) and not 1 <= cores <= 8:
             # (the loader keeps a table of eight cores' MPIDRs, arch/arm64/boot/src/run.c, and DARWIN's boards have eight)
             problems.add(rel, f'soc.dtsi [platform]: cores is {cores}: one to eight')
@@ -1275,10 +1285,13 @@ def platforms_text(socs, boards):
         fields += [f'.psci_hvc = {int(platform["psci"] == "hvc")}',
                    f'.log_other_cpu = {int(loader.get("log_other_cpu", False))}',
                    f'.uefi_charger = {int(loader.get("uefi_charger", False))}',
-                   f'.cores = {platform["cores"]}', f'.core_shift = {platform["core_shift"]}',
+                   f'.cores = {platform["cores"]}', f'.core_shift = {platform.get("core_shift", 0)}',
                    f'.timeout_scale = {platform.get("timeout_scale", 0)}',
                    f'.small_cores = {platform.get("small_cores", 0):#x}',
                    f'.fb_base = {loader.get("fb_base", 0):#010x}']
+        if 'mpidrs' in platform:
+            fields.append('.mpidrs = { ' + ', '.join(map(str, platform['mpidrs'])) + ' }')
+            fields.append('.explicit_ids = 1')
         own = board.get('storage')
         if own:
             fields.append(f'.own = {{ .type = {c_guid(own["type_guid"])}, .unique = {c_guid(own["unique_guid"])},\n'
@@ -1972,19 +1985,38 @@ def doctor_text(name, board, soc, mine, directory):
         note('README.md is the template\'s form still: say in it what works once something does')
 
     step('Step 2. The UEFI')
-    uefi = board.get('uefi')
-    if uefi:
-        ok(f'uefi {{ }}: fd-base {uefi["fd_base"]:#x}, fd-size {uefi["fd_size"]:#x}')
+    ram = name == 'sapphire'
+    if ram:
+        import json
+        package = ROOT / 'device/xiaomi/sapphire'
+        product = json.loads((package / 'product.json').read_text())
+        paths = ['build.config.sapphire', 'tools/ios/sapphire.sh', 'device/qcom/sm6225.json',
+                 'boot/opencore/Platform/OpenCore/Sapphire.py', 'arch/arm64/configs/kconfig/sapphire.config',
+                 'arch/arm64/configs/sapphire_defconfig']
+        for required in paths:
+            if not (ROOT / required).is_file():
+                todo(f'missing {required}')
+        if (product['soc'] != board['soc'] or not product['boot']['ram_only']
+                or product['boot']['header_version'] != 4 or 'storage' in board or 'ufs' in soc['platform']
+                or int(product['framebuffer'], 0) != board['loader']['fb_base']
+                or len(soc['platform'].get('mpidrs', [])) != product['cpus']):
+            todo('OpenDuet RAM-only product and device tree disagree')
+        else:
+            ok('OpenDuet source target, v4 RAM-only. The dump is checked separately at pack time.')
     else:
-        todo('no uefi { } section: fd-base and fd-size of the phone\'s Mu-Silicium port (./bench, mkboot.py and '
-             'tools/image.py pack the boot image with them)')
-    built = ROOT / 'firmware' / name / 'uefi'
-    missing = [file for file in UEFI_FILES if not (built / file).exists()]
-    if missing:
-        todo(f'{shown(built)}/ has not {", ".join(missing)}: the port\'s build (firmware/README.md says where '
-             'Mu-Silicium leaves each)')
-    else:
-        ok(f'{shown(built)}/ has the port\'s build')
+        uefi = board.get('uefi')
+        if uefi:
+            ok(f'uefi {{ }}: fd-base {uefi["fd_base"]:#x}, fd-size {uefi["fd_size"]:#x}')
+        else:
+            todo('no uefi { } section: fd-base and fd-size of the phone\'s Mu-Silicium port (./bench, mkboot.py and '
+                 'tools/image.py pack the boot image with them)')
+        built = ROOT / 'firmware' / name / 'uefi'
+        missing = [file for file in UEFI_FILES if not (built / file).exists()]
+        if missing:
+            todo(f'{shown(built)}/ has not {", ".join(missing)}: the port\'s build (firmware/README.md says where '
+                 'Mu-Silicium leaves each)')
+        else:
+            ok(f'{shown(built)}/ has the port\'s build')
 
     step('Step 3. The loader')
     loader, platform = board.get('loader'), soc.get('platform')
@@ -2006,15 +2038,22 @@ def doctor_text(name, board, soc, mine, directory):
 
     step('Step 4. The first boot')
     listed = board.get('features', [])
-    if not listed:
+    if ram:
+        note('Offline diagnostics only. Check XNU separately on QEMU virt.')
+    elif not listed:
         ok('no feature listed: the first boot touches nothing of the phone (BENCH_DEFCONFIG=phone_first ./bench run)')
     else:
         ok(f'{len(listed)} feature{"s" if len(listed) != 1 else ""} listed: {", ".join(listed)}')
-    if isinstance(platform, dict) and isinstance(platform.get('cores'), int) and platform['cores'] > 1:
+    if not ram and isinstance(platform, dict) and isinstance(platform.get('cores'), int) and platform['cores'] > 1:
         note(f'start with one core (cpus=1), then all {platform["cores"]}; a hang at the second is psci or core-shift '
              'in soc.dtsi')
     boot = board.get('boot')
-    if boot:
+    if ram:
+        if listed:
+            todo('unexpected board drivers enabled')
+        else:
+            ok('storage and board drivers disabled')
+    elif boot:
         ok(f'boot {{ }}: ./bench starts nothing on a phone whose fastboot is not "{boot["fastboot_product"]}"')
     else:
         note('no boot { } section, which is optional: fastboot-product in it makes ./bench refuse another phone, '
@@ -2029,6 +2068,9 @@ def doctor_text(name, board, soc, mine, directory):
         note('nothing more can be listed with what the files have now')
     note(f'tools/boards.py status {name} has every feature and what each still needs')
     out.append('')
+    if ram and not left[0]:
+        out.append(f'{name}: RAM-only source checks passed. Physical boot remains unverified.')
+        return as_written('\n'.join(out)) + '\n', 0
     out.append(f'{name}: ' + (f'{left[0]} thing{"s" if left[0] != 1 else ""} to do before the first boot'
                               if left[0] else 'nothing left to do before the first boot') +
                ' (Documentation/porting.md)')
@@ -2132,7 +2174,7 @@ def main(arguments=None):
         found = next(path.parent for path in board_files() if path.parent.name == options.board)
         text, left = doctor_text(options.board, boards.get(options.board), socs.get(options.board, {}), mine, found)
         print(text, end='')
-        return 1 if mine else 0
+        return 1 if mine or (options.board == "sapphire" and left) else 0
     if options.command in ('compare', 'show'):
         # (one phone's, as status: and a package that is not right yet is compared and shown all the same, its problems
         # said first, for comparing is how a porter finds what is wrong)
